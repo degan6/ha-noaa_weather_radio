@@ -38,7 +38,7 @@ RTL-SDR USB Dongle
 | FM Demodulation | `rtl_fm` | Receives and demodulates NOAA WB radio signal |
 | Audio Encoding & Streaming | `ffmpeg` (libmp3lame) | Encodes raw PCM to MP3 and pushes to Icecast in one process |
 | SAME Decoding | `multimon-ng` | Decodes SAME/EAS digital headers from audio |
-| Alert Processing | `same_handler.py` | Parses SAME codes, resolves to human-readable text, sends to HA, persists state |
+| Alert Processing | `same_handler.py` | Parses SAME codes, archives alerts and updates the Home Assistant sensor |
 | Signal Monitoring | `signal_monitor.sh` | Monitors audio RMS levels for signal quality |
 | Process Supervisor | `entrypoint.sh` | Manages all processes with restart/backoff |
 | Decode Self-Test | `same_test.py` | Synthetic and live SAME decode verification |
@@ -110,6 +110,20 @@ All configuration is via environment variables.
 | `HA_URL` | `http://192.168.1.100:8123` | Home Assistant base URL |
 | `HA_TOKEN` | *(empty)* | Long-lived access token |
 | `HA_ENTITY_ID` | `sensor.noaa_weather_radio` | Sensor entity ID |
+
+### SAME History and Webhook
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SAME_RETENTION_DAYS` | `3653` | Days to keep received alerts, about ten years |
+| `SAME_WEBHOOK_URL` | *(empty)* | Optional HTTP(S) endpoint for newly decoded alerts |
+| `SAME_WEBHOOK_BEARER_TOKEN` | *(empty)* | Optional bearer token for the endpoint |
+
+Each decoded alert is saved to `${STATE_DIR}/same_alerts.sqlite3` on the existing alert-state volume. The history includes the original SAME header, event and location codes, and the time the receiver heard it. Repeated copies of the same header share an alert ID. The receiver prunes old records at startup and daily.
+
+The webhook sends an HTTP POST with the decoded fields at the top level, including `alert_id`, `received_at`, `raw_same` and `source: "noaa_weather_radio"`. The `Idempotency-Key` header carries the same `alert_id`. Failed deliveries retry from SQLite after a restart. A receiver should deduplicate by `alert_id` if processing a delivery more than once would cause problems. Setting a webhook does not queue alerts recorded while the webhook was disabled.
+
+For Huginn, use a Webhook Agent with the POST verb and payload path `$`. Set `SAME_WEBHOOK_URL` to its full webhook URL using your deployment's secret environment settings.
 
 ### Advanced Settings
 

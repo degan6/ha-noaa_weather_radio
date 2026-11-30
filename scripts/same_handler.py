@@ -3,8 +3,8 @@
 SAME Alert Handler for NOAA Weather Radio.
 
 Reads multimon-ng output from stdin, parses SAME/EAS messages,
-resolves all codes to human-readable text, and sends alerts
-to Home Assistant via its REST API.
+resolves all codes to human-readable text, archives alerts in SQLite,
+and sends them to Home Assistant and an optional webhook.
 
 Also monitors signal quality by analyzing audio level data
 written to a shared file by the signal monitor.
@@ -18,8 +18,11 @@ import time
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Thread
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
+
+from alert_history import AlertHistory, deliver_webhooks, valid_webhook_url
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -32,6 +35,9 @@ DATA_DIR = os.environ.get("DATA_DIR", "/app/data")
 STATE_DIR = os.environ.get("STATE_DIR", "/app/state")
 SIGNAL_STATUS_FILE = os.environ.get("SIGNAL_STATUS_FILE", "/tmp/signal_status")
 ALERT_STATE_FILE = os.path.join(STATE_DIR, "last_alert.json")
+SAME_RETENTION_DAYS = os.environ.get("SAME_RETENTION_DAYS", "3653")
+SAME_WEBHOOK_URL = os.environ.get("SAME_WEBHOOK_URL", "").strip()
+SAME_WEBHOOK_BEARER_TOKEN = os.environ.get("SAME_WEBHOOK_BEARER_TOKEN", "")
 
 # Retry config for HA API calls
 HA_MAX_RETRIES = 5
@@ -131,18 +137,23 @@ def parse_purge_time(purge_str):
         return None
 
 
-def parse_issue_time(issue_str):
+def parse_issue_time(issue_str, now=None):
     """Parse JJJHHMM issue time into a datetime (UTC)."""
     try:
         julian_day = int(issue_str[:3])
         hour = int(issue_str[3:5])
         minute = int(issue_str[5:7])
-        # Use current year
-        year = datetime.now(timezone.utc).year
-        dt = datetime(year, 1, 1, hour, minute, tzinfo=timezone.utc) + timedelta(
-            days=julian_day - 1
-        )
-        return dt
+        if not 1 <= julian_day <= 366:
+            return None
+        now = now if now is not None else datetime.now(timezone.utc)
+        candidates = []
+        # SAME encodes the day of year but omits the year itself.
+        for year in (now.year - 1, now.year, now.year + 1):
+            candidate = datetime(year, 1, 1, hour, minute, tzinfo=timezone.utc)
+            candidate += timedelta(days=julian_day - 1)
+            if candidate.year == year:
+                candidates.append(candidate)
+        return min(candidates, key=lambda candidate: abs(candidate - now))
     except (ValueError, IndexError):
         return None
 
@@ -260,24 +271,17 @@ def send_to_ha(state, attributes):
     return False
 
 
-def send_alert(alert_data):
-    """Send a decoded SAME alert to Home Assistant and persist to disk."""
+def send_alert(alert_data, history, webhook_enabled):
+    """Archive a decoded alert before publishing it."""
     state = alert_data["event"]
     attributes = {
-        "event": alert_data["event"],
-        "event_code": alert_data["event_code"],
-        "originator": alert_data["originator"],
-        "originator_code": alert_data["originator_code"],
-        "locations": alert_data["locations"],
-        "location_codes": alert_data["location_codes"],
-        "issued": alert_data["issued"],
-        "expires": alert_data["expires"],
-        "purge_time": alert_data["purge_time"],
-        "callsign": alert_data["callsign"],
-        "raw_same": alert_data["raw_same"],
+        **alert_data,
         "last_received": datetime.now(timezone.utc).isoformat(),
         "signal_status": read_signal_status(),
     }
+    if not history.record(attributes, enqueue=webhook_enabled):
+        log.info("Duplicate SAME header already archived")
+        return False
     save_alert_state(state, attributes)
     return send_to_ha(state, attributes)
 
@@ -353,30 +357,6 @@ def is_alert_expired(attributes):
 
 
 # ---------------------------------------------------------------------------
-# Duplicate detection
-# ---------------------------------------------------------------------------
-
-# Track recently seen messages to avoid duplicate alerts.
-# SAME transmits each header 3 times; multimon-ng may decode multiple copies.
-_recent_messages = {}
-DEDUP_WINDOW_SECS = 60
-
-
-def is_duplicate(raw_msg):
-    """Return True if this message was seen within the dedup window."""
-    now = time.time()
-    # Clean old entries
-    expired = [k for k, v in _recent_messages.items() if now - v > DEDUP_WINDOW_SECS]
-    for k in expired:
-        del _recent_messages[k]
-
-    if raw_msg in _recent_messages:
-        return True
-    _recent_messages[raw_msg] = now
-    return False
-
-
-# ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
 
@@ -384,6 +364,18 @@ def is_duplicate(raw_msg):
 def main():
     log.info("SAME handler started, reading from stdin")
     log.info("HA target: %s -> %s", HA_URL, HA_ENTITY_ID)
+
+    history = AlertHistory(Path(STATE_DIR) / "same_alerts.sqlite3", int(SAME_RETENTION_DAYS))
+    webhook_enabled = bool(SAME_WEBHOOK_URL and valid_webhook_url(SAME_WEBHOOK_URL))
+    if webhook_enabled:
+        Thread(
+            target=deliver_webhooks,
+            args=(history, SAME_WEBHOOK_URL, SAME_WEBHOOK_BEARER_TOKEN),
+            daemon=True,
+        ).start()
+        log.info("SAME webhook delivery enabled")
+    elif SAME_WEBHOOK_URL:
+        log.error("SAME_WEBHOOK_URL must be an HTTP or HTTPS URL without embedded credentials")
 
     # Restore persisted alert state or send idle
     saved = load_alert_state()
@@ -403,16 +395,23 @@ def main():
 
     import select
 
+    # Keep each unread decoder line visible to select, even when several arrive together.
+    decoder = os.fdopen(sys.stdin.fileno(), "rb", buffering=0, closefd=False)
     lines_received = 0
     last_heartbeat = time.time()
     last_expiry_check = time.time()
+    last_prune = time.time()
 
     while True:
         # Use select with timeout so we can emit heartbeats and check
         # expiration even when multimon-ng produces no output
-        ready, _, _ = select.select([sys.stdin], [], [], 60)
+        ready, _, _ = select.select([decoder], [], [], 60)
 
         now = time.time()
+
+        if now - last_prune >= 86400:
+            history.prune()
+            last_prune = now
         if now - last_heartbeat >= 300:
             log.info("Heartbeat: %d lines received from multimon-ng", lines_received)
             last_heartbeat = now
@@ -431,12 +430,12 @@ def main():
         if not ready:
             continue
 
-        line = sys.stdin.readline()
+        line = decoder.readline()
         if not line:
             log.warning("stdin closed (multimon-ng exited?)")
             break
 
-        line = line.strip()
+        line = line.decode("utf-8", errors="replace").strip()
         if not line:
             continue
 
@@ -449,10 +448,6 @@ def main():
             raw_msg = eas_match.group(1)
             log.info("SAME header received: %s", raw_msg)
 
-            if is_duplicate(raw_msg):
-                log.info("Duplicate message suppressed")
-                continue
-
             alert = parse_same_message(raw_msg)
             if alert:
                 log.info(
@@ -461,7 +456,7 @@ def main():
                     alert["originator"],
                     ", ".join(alert["locations"][:3]),
                 )
-                send_alert(alert)
+                send_alert(alert, history, webhook_enabled)
             continue
 
         # Check for End of Message
