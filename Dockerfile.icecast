@@ -1,0 +1,9 @@
+# syntax=docker/dockerfile:1
+FROM ghcr.io/libretime/icecast:2.5.0@sha256:e3aef0155786a2035d7bd5db78b16a19409902f07c9b9384ac1f62e118ccc517
+
+USER root
+ADD --chmod=0644 --checksum=sha256:9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css /usr/share/icecast/web/assets/bootstrap.min.css
+COPY web/listen.html /usr/share/icecast/web/listen.html
+RUN sed -i 's|<alias source="/" destination="/status.xsl"/>|<alias source="/" destination="/listen.html"/>|' /etc/icecast.xml \
+    && grep -q '<alias source="/" destination="/listen.html"/>' /etc/icecast.xml
+USER icecast
