@@ -27,6 +27,7 @@ services:
 
       # SAME alert history and outbound webhook
       SAME_RETENTION_DAYS: "${SAME_RETENTION_DAYS:-3653}"
+      SAME_FEED_DIR: "${SAME_FEED_DIR:-}"
       SAME_WEBHOOK_URL: "${SAME_WEBHOOK_URL:-}"
       SAME_WEBHOOK_BEARER_TOKEN: "${SAME_WEBHOOK_BEARER_TOKEN:-}"
     volumes:

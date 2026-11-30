@@ -36,6 +36,7 @@ STATE_DIR = os.environ.get("STATE_DIR", "/app/state")
 SIGNAL_STATUS_FILE = os.environ.get("SIGNAL_STATUS_FILE", "/tmp/signal_status")
 ALERT_STATE_FILE = os.path.join(STATE_DIR, "last_alert.json")
 SAME_RETENTION_DAYS = os.environ.get("SAME_RETENTION_DAYS", "3653")
+SAME_FEED_DIR = os.environ.get("SAME_FEED_DIR", "").strip()
 SAME_WEBHOOK_URL = os.environ.get("SAME_WEBHOOK_URL", "").strip()
 SAME_WEBHOOK_BEARER_TOKEN = os.environ.get("SAME_WEBHOOK_BEARER_TOKEN", "")
 
@@ -365,7 +366,10 @@ def main():
     log.info("SAME handler started, reading from stdin")
     log.info("HA target: %s -> %s", HA_URL, HA_ENTITY_ID)
 
-    history = AlertHistory(Path(STATE_DIR) / "same_alerts.sqlite3", int(SAME_RETENTION_DAYS))
+    history = AlertHistory(
+        Path(STATE_DIR) / "same_alerts.sqlite3", int(SAME_RETENTION_DAYS),
+        Path(SAME_FEED_DIR) if SAME_FEED_DIR else None,
+    )
     webhook_enabled = bool(SAME_WEBHOOK_URL and valid_webhook_url(SAME_WEBHOOK_URL))
     if webhook_enabled:
         Thread(

@@ -116,6 +116,7 @@ All configuration is via environment variables.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SAME_RETENTION_DAYS` | `3653` | Days to keep received alerts, about ten years |
+| `SAME_FEED_DIR` | *(empty)* | Write `recent.json` to this directory for the Icecast listening page |
 | `SAME_WEBHOOK_URL` | *(empty)* | Optional HTTP(S) endpoint for newly decoded alerts |
 | `SAME_WEBHOOK_BEARER_TOKEN` | *(empty)* | Optional bearer token for the endpoint |
 
@@ -124,6 +125,8 @@ Each decoded alert is saved to `${STATE_DIR}/same_alerts.sqlite3` on the existin
 The webhook sends an HTTP POST with the decoded fields at the top level, including `alert_id`, `received_at`, `raw_same` and `source: "noaa_weather_radio"`. The `Idempotency-Key` header carries the same `alert_id`. Failed deliveries retry from SQLite after a restart. A receiver should deduplicate by `alert_id` if processing a delivery more than once would cause problems. Setting a webhook does not queue alerts recorded while the webhook was disabled.
 
 For Huginn, use a Webhook Agent with the POST verb and payload path `$`. Set `SAME_WEBHOOK_URL` to its full webhook URL using your deployment's secret environment settings.
+
+The listening page from `Dockerfile.icecast` shows the latest 50 alerts, newest first. Mount a dedicated shared volume at the receiver's `SAME_FEED_DIR` and mount it read-only at `/usr/share/icecast/web/alerts` in Icecast. The receiver writes only the display fields to that feed. Keep the SQLite database on the separate alert-state volume.
 
 ### Advanced Settings
 
