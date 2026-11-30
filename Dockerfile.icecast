@@ -5,6 +5,10 @@ USER root
 ADD --chmod=0644 --checksum=sha256:9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css /usr/share/icecast/web/assets/bootstrap.min.css
 COPY web/listen.html /usr/share/icecast/web/listen.html
 COPY web/alerts.js /usr/share/icecast/web/assets/alerts.js
-RUN sed -i 's|<alias source="/" destination="/status.xsl"/>|<alias source="/" destination="/listen.html"/>|' /etc/icecast.xml \
-    && grep -q '<alias source="/" destination="/listen.html"/>' /etc/icecast.xml
+RUN sed -i \
+    -e 's|<alias source="/" destination="/status.xsl"/>|<alias source="/" destination="/listen.html"/>|' \
+    -e '/^<\/icecast>$/i\    <mount type="normal">\n        <mount-name>/noaa</mount-name>\n        <max-listeners>5</max-listeners>\n    </mount>' \
+    /etc/icecast.xml \
+    && grep -q '<alias source="/" destination="/listen.html"/>' /etc/icecast.xml \
+    && grep -q '<mount-name>/noaa</mount-name>' /etc/icecast.xml
 USER icecast

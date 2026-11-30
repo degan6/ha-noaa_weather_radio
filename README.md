@@ -128,6 +128,8 @@ For Huginn, use a Webhook Agent with the POST verb and payload path `$`. Set `SA
 
 The listening page from `Dockerfile.icecast` shows the latest 50 alerts, newest first. Mount a dedicated shared volume at the receiver's `SAME_FEED_DIR` and mount it read-only at `/usr/share/icecast/web/alerts` in Icecast. The receiver writes only the display fields to that feed. Keep the SQLite database on the separate alert-state volume.
 
+The bundled Icecast image limits the `/noaa` stream to five simultaneous listeners. The listening page and alert feed remain available at that limit.
+
 ### Advanced Settings
 
 | Variable | Default | Description |
