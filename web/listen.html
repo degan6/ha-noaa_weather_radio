@@ -6,7 +6,7 @@
   <title>NOAA Weather Radio</title>
   <link rel="stylesheet" href="/assets/bootstrap.min.css">
   <script src="/assets/alerts.js" defer></script>
-  <script src="/assets/recordings.js" defer></script>
+  <script src="/assets/recordings.js?v=2" defer></script>
 </head>
 <body>
   <main class="container px-3 py-5" style="max-width: 40rem">
@@ -17,7 +17,17 @@
     <p class="mt-3 mb-0"><a href="/noaa">Open MP3 stream</a></p>
     <section class="mt-4 pt-4 border-top">
       <h2 class="h5">Recordings</h2>
-      <label for="clips" class="form-label">Portland time · Last three calendar days</label>
+      <form id="jump" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <label class="form-label flex-grow-1 mb-0">Day
+          <select id="day" class="form-select" required></select>
+        </label>
+        <label class="form-label flex-grow-1 mb-0">Portland time
+          <input id="time" class="form-control" type="time" required>
+        </label>
+        <button class="btn btn-primary" disabled>▶ Play</button>
+      </form>
+      <p id="jump-status" role="status"></p>
+      <label for="clips" class="form-label">Five-minute recordings</label>
       <select id="clips" class="form-select" disabled></select>
       <audio id="archive" class="d-block w-100 mt-3" controls preload="none" aria-label="Recorded weather radio"></audio>
     </section>
