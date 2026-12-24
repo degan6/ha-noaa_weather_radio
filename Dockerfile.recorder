@@ -1,0 +1,4 @@
+FROM python:3.13-slim
+RUN test -f /usr/share/zoneinfo/America/Los_Angeles
+COPY scripts/record.py /record.py
+CMD ["python", "/record.py"]

@@ -12,3 +12,4 @@ RUN sed -i \
     && grep -q '<alias source="/" destination="/listen.html"/>' /etc/icecast.xml \
     && grep -q '<mount-name>/noaa</mount-name>' /etc/icecast.xml
 USER icecast
+COPY web/recordings.js /usr/share/icecast/web/assets/recordings.js
