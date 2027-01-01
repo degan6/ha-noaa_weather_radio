@@ -15,11 +15,12 @@ ROOT = Path("/recordings")
 
 def publish(now):
     cutoff = (now.date() - timedelta(days=2)).isoformat()
+    active = now.replace(minute=now.minute // 5 * 5).strftime("%Y-%m-%dT%H-%M%z")
     clips = []
     for clip in sorted(ROOT.glob("*.mp3"), reverse=True):
         if clip.name[:10] < cutoff:
             clip.unlink()
-        elif clip.stat().st_size:
+        elif clip.stem != active and clip.stat().st_size:
             clips.append(clip.stem)
     temporary = ROOT / "index.tmp"
     temporary.write_text(json.dumps(clips))

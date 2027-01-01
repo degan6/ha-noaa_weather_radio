@@ -1,4 +1,5 @@
 """Recorder audio tap, a rolling caption window and a local clip cache."""
+
 import asyncio
 import base64
 import json
@@ -40,7 +41,6 @@ async def feed(process):
             await process.stdin.drain()
 
 
-
 MODEL = "whisper-large-v3-turbo"
 KEY = os.getenv("STUDIO_WHISPER_KEY", "")
 AUTH = {"Authorization": "Bearer " + KEY}
@@ -52,7 +52,9 @@ available = set()
 
 
 def snapshot():
-    return json.dumps({"live": [row for row in recent if time.time() - row["at"] < 100]})
+    return json.dumps(
+        {"live": [row for row in recent if time.time() - row["at"] < 100]}
+    )
 
 
 async def viewer(ws):
@@ -84,25 +86,43 @@ async def archive():
             try:
                 index = json.loads((RECORDINGS / "index.json").read_text())
                 slots = [s for s in index if SLOT.fullmatch(s)]
-                if not slots:
-                    raise ValueError("Empty recording index")
                 available.clear()
                 available.update(slots)
                 for path in CACHE.glob("*.json"):
                     if SLOT.fullmatch(path.stem) and path.stem not in available:
                         path.unlink()
+                failed = {
+                    k: v
+                    for k, v in failed.items()
+                    if k in available and v > time.time()
+                }
                 for slot in slots:
                     target = CACHE / (slot + ".json")
-                    if target.exists() or failed.get(slot, 0) > time.time():
+                    source = RECORDINGS / (slot + ".mp3")
+                    if slot in failed or (
+                        target.exists()
+                        and target.stat().st_mtime >= source.stat().st_mtime
+                    ):
                         continue
                     try:
-                        clip = (RECORDINGS / (slot + ".mp3")).read_bytes()
+                        clip = source.read_bytes()
                         result = await client.post(
-                            f"http://{STUDIO}/v1/audio/transcriptions", headers=AUTH,
-                            data={"model": MODEL, "language": "en", "beam": "1", "response_format": "verbose_json"},
-                            files={"file": ("clip.mp3", clip)}, timeout=180)
-                        segments = [{"start": round(s["start"], 2), "text": s["text"].strip()}
-                                    for s in result.raise_for_status().json()["segments"] if s["text"].strip()]
+                            f"http://{STUDIO}/v1/audio/transcriptions",
+                            headers=AUTH,
+                            data={
+                                "model": MODEL,
+                                "language": "en",
+                                "beam": "1",
+                                "response_format": "verbose_json",
+                            },
+                            files={"file": ("clip.mp3", clip)},
+                            timeout=180,
+                        )
+                        segments = [
+                            {"start": round(s["start"], 2), "text": s["text"].strip()}
+                            for s in result.raise_for_status().json()["segments"]
+                            if s["text"].strip()
+                        ]
                         tmp = target.with_suffix(".tmp")
                         tmp.write_text(json.dumps({"slot": slot, "segments": segments}))
                         tmp.replace(target)
@@ -131,31 +151,70 @@ async def event(ws, wanted):
 
 async def stream(ws):
     await event(ws, "session.created")
-    audio = {"format": {"type": "audio/pcm", "rate": 24000}, "turn_detection": None,
-             "transcription": {"model": MODEL, "language": "en"}}
-    await ws.send(json.dumps({"type": "session.update", "session": {
-        "type": "transcription", "audio": {"input": audio}}}))
+    audio = {
+        "format": {"type": "audio/pcm", "rate": 24000},
+        "turn_detection": None,
+        "transcription": {"model": MODEL, "language": "en"},
+    }
+    await ws.send(
+        json.dumps(
+            {
+                "type": "session.update",
+                "session": {"type": "transcription", "audio": {"input": audio}},
+            }
+        )
+    )
     await event(ws, "session.updated")
     process = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "mp3",
-        "-probesize", "4096", "-analyzeduration", "0", "-i", "pipe:0",
-        "-ar", "24000", "-ac", "1", "-f", "s16le", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "mp3",
+        "-probesize",
+        "4096",
+        "-analyzeduration",
+        "0",
+        "-i",
+        "pipe:0",
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-f",
+        "s16le",
+        "-",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+    )
     pump = asyncio.create_task(feed(process))
     try:
         while True:
             # Prefer a pause after three seconds. Cap continuous speech at seven.
             for frame in range(1, 71):
                 pcm = await asyncio.wait_for(process.stdout.readexactly(4800), 15)
-                await ws.send(json.dumps({"type": "input_audio_buffer.append",
-                                          "audio": base64.b64encode(pcm).decode()}))
-                if frame >= 30 and max(map(abs, memoryview(pcm).cast("h"))) < 900:
+                await ws.send(
+                    json.dumps(
+                        {
+                            "type": "input_audio_buffer.append",
+                            "audio": base64.b64encode(pcm).decode(),
+                        }
+                    )
+                )
+                if (
+                    frame >= 30
+                    and sum(map(abs, memoryview(pcm).cast("h"))) < 2400 * 350
+                ):
                     break
             ended = time.time()
             await ws.send('{"type":"input_audio_buffer.commit"}')
-            result = await event(ws, "conversation.item.input_audio_transcription.completed")
+            result = await event(
+                ws, "conversation.item.input_audio_transcription.completed"
+            )
             text = result["transcript"].strip()
             if text:
-                recent.append({"at": int(ended), "text": text})
+                recent.append({"at": round(ended, 3), "text": text})
                 broadcast(viewers, snapshot())
     finally:
         pump.cancel()
@@ -168,8 +227,11 @@ async def stream(ws):
 async def live():
     while True:
         try:
-            async with connect(f"ws://{STUDIO}/v1/realtime?intent=transcription",
-                               additional_headers=AUTH, proxy=None) as ws:
+            async with connect(
+                f"ws://{STUDIO}/v1/realtime?intent=transcription",
+                additional_headers=AUTH,
+                proxy=None,
+            ) as ws:
                 await stream(ws)
         except Exception:
             logging.exception("Restarting live captions")
@@ -177,6 +239,12 @@ async def live():
 
 
 async def main():
-    async with serve(viewer, "0.0.0.0", 8891, max_size=64, compression=None,
-                     origins=["https://same.degan.org", "http://192.168.4.250:8190", None]):
+    async with serve(
+        viewer,
+        "0.0.0.0",
+        8891,
+        max_size=64,
+        compression=None,
+        origins=["https://same.degan.org", "http://192.168.4.250:8190", None],
+    ):
         await asyncio.gather(live(), archive())
