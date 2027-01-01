@@ -42,6 +42,11 @@ async def feed(process):
 
 
 MODEL = "whisper-large-v3-turbo"
+VOCABULARY = (
+    "NOAA Weather Radio KIG98, Portland, Oregon. Willamette Valley, Columbia River "
+    "Gorge, Cascades, Cape Shoalwater, Cape Falcon, Astoria. Snow level, wind "
+    "gusts, seas, swell, ebb current, knots, nautical miles."
+)
 KEY = os.getenv("STUDIO_WHISPER_KEY", "")
 AUTH = {"Authorization": "Bearer " + KEY}
 CACHE = RECORDINGS / "transcripts"
@@ -113,11 +118,16 @@ async def archive():
                                 "model": MODEL,
                                 "language": "en",
                                 "beam": "1",
+                                "prompt": VOCABULARY,
                                 "response_format": "verbose_json",
                             },
                             files={"file": ("clip.mp3", clip)},
                             timeout=180,
                         )
+                        if result.status_code == 429:
+                            # The shared file API is busy. Leave the newest clip first.
+                            await asyncio.sleep(12)
+                            break
                         segments = [
                             {"start": round(s["start"], 2), "text": s["text"].strip()}
                             for s in result.raise_for_status().json()["segments"]
@@ -154,7 +164,7 @@ async def stream(ws):
     audio = {
         "format": {"type": "audio/pcm", "rate": 24000},
         "turn_detection": None,
-        "transcription": {"model": MODEL, "language": "en"},
+        "transcription": {"model": MODEL, "language": "en", "prompt": VOCABULARY},
     }
     await ws.send(
         json.dumps(
