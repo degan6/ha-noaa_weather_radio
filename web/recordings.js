@@ -46,6 +46,7 @@ async function refresh() {
 }
 
 function loadClip() {
+  selectTranscript();
   archive.onloadedmetadata = null;
   status.textContent = "";
   archive.pause();
@@ -102,3 +103,115 @@ for (const player of document.querySelectorAll("audio")) {
 }
 refresh();
 setInterval(refresh, 60000);
+
+const liveText = document.querySelector("#live-text");
+const captionState = document.querySelector("#caption-state");
+const clipText = document.querySelector("#clip-text");
+const panel = document.querySelector("#clip-panel");
+const clock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit", second: "2-digit"
+});
+let socket, retry, stale;
+let lines = [];
+let activeLine;
+
+function requestTranscript() {
+  if (clips.value && socket?.readyState === WebSocket.OPEN) socket.send(clips.value);
+}
+
+function selectTranscript() {
+  clearTimeout(retry);
+  panel.hidden = !clips.value;
+  lines = [];
+  activeLine = null;
+  clipText.textContent = "Waiting for transcript…";
+  requestTranscript();
+}
+
+function showTranscript(segments) {
+  clearTimeout(retry);
+  if (!segments) {
+    clipText.textContent = "Transcript pending. This page will update automatically.";
+    retry = setTimeout(requestTranscript, 20000);
+    return;
+  }
+  if (!segments.length) {
+    clipText.textContent = "No speech detected.";
+    return;
+  }
+  lines = segments.map(({start, text}) => {
+    const button = document.createElement("button");
+    const seconds = Math.floor(start);
+    button.className = "btn btn-sm text-start w-100 py-2";
+    const stamp = document.createElement("span");
+    stamp.className = "font-monospace text-primary me-2";
+    stamp.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    button.append(stamp, text);
+    button.onclick = () => {
+      archive.currentTime = start;
+      archive.play().catch(() => { status.textContent = "Press play to hear this recording."; });
+    };
+    return {start, button};
+  });
+  clipText.replaceChildren(...lines.map(line => line.button));
+  highlight();
+}
+
+function highlight() {
+  const next = lines.findLast(line => line.start <= archive.currentTime);
+  if (next === activeLine) return;
+  activeLine?.button.classList.remove("bg-primary-subtle");
+  activeLine = next;
+  if (!next) return;
+  next.button.classList.add("bg-primary-subtle");
+  if (!clipText.matches(":hover, :focus-within")) {
+    clipText.scrollTop += next.button.getBoundingClientRect().top -
+      clipText.getBoundingClientRect().top - 60;
+  }
+}
+archive.addEventListener("timeupdate", highlight);
+
+function showLive(rows) {
+  if (!rows.length) {
+    captionState.textContent = "Waiting for speech…";
+    liveText.replaceChildren();
+    return;
+  }
+  const follow = liveText.scrollHeight - liveText.scrollTop - liveText.clientHeight < 24;
+  const current = new Set(rows.map(row => String(row.at)));
+  for (const node of [...liveText.children]) {
+    if (!current.has(node.dataset.at)) node.remove();
+  }
+  for (const row of rows) {
+    if (liveText.querySelector('[data-at="' + row.at + '"]')) continue;
+    const line = document.createElement("p");
+    line.className = "mb-1";
+    line.dataset.at = row.at;
+    const stamp = document.createElement("small");
+    stamp.className = "text-body-secondary me-2";
+    stamp.textContent = clock.format(row.at * 1000);
+    line.append(stamp, row.text);
+    liveText.append(line);
+  }
+  if (follow) liveText.scrollTop = liveText.scrollHeight;
+  captionState.textContent = "Live · Portland time";
+  clearTimeout(stale);
+  stale = setTimeout(() => { captionState.textContent = "Captions delayed"; }, 20000);
+}
+
+function connectCaptions() {
+  const address = location.protocol === "https:" ? "wss://" + location.host : "ws://" + location.hostname + ":8891";
+  socket = new WebSocket(address + "/captions");
+  socket.onopen = requestTranscript;
+  socket.onmessage = event => {
+    const data = JSON.parse(event.data);
+    if (data.live) showLive(data.live);
+    else if (data.slot === clips.value) showTranscript(data.segments);
+  };
+  socket.onclose = () => {
+    clearTimeout(stale);
+    captionState.textContent = "Reconnecting…";
+    setTimeout(connectCaptions, 5000);
+  };
+}
+connectCaptions();

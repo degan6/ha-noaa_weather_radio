@@ -6,7 +6,7 @@
   <title>NOAA Weather Radio</title>
   <link rel="stylesheet" href="/assets/bootstrap.min.css">
   <script src="/assets/alerts.js" defer></script>
-  <script src="/assets/recordings.js?v=2" defer></script>
+  <script src="/assets/recordings.js?v=3" defer></script>
 </head>
 <body>
   <main class="container px-3 py-5" style="max-width: 40rem">
@@ -15,6 +15,14 @@
     <audio class="d-block w-100" controls preload="none" src="/noaa"
       aria-label="Live NOAA Weather Radio"></audio>
     <p class="mt-3 mb-0"><a href="/noaa">Open MP3 stream</a></p>
+    <section class="mt-4" aria-labelledby="live-title">
+      <div class="d-flex align-items-baseline justify-content-between gap-2">
+        <h2 class="h5" id="live-title">Live transcript</h2>
+        <small class="text-body-secondary" id="caption-state" role="status">Connecting…</small>
+      </div>
+      <div id="live-text" class="bg-body-tertiary rounded p-3 overflow-auto" style="max-height: 14rem" tabindex="0" role="log" aria-label="Recent broadcast"></div>
+      <small class="text-body-secondary">Automatic captions may lag or mishear details. Check the audio for exact wording.</small>
+    </section>
     <section class="mt-4 pt-4 border-top">
       <h2 class="h5">Recordings</h2>
       <form id="jump" class="d-flex flex-wrap align-items-end gap-2 mb-3">
@@ -30,6 +38,10 @@
       <label for="clips" class="form-label">Five-minute recordings</label>
       <select id="clips" class="form-select" disabled></select>
       <audio id="archive" class="d-block w-100 mt-3" controls preload="none" aria-label="Recorded weather radio"></audio>
+      <div id="clip-panel" class="mt-3" hidden>
+        <h3 class="h6">Recording transcript</h3>
+        <div id="clip-text" class="overflow-auto" style="max-height: 19rem" tabindex="0"></div>
+      </div>
     </section>
     <section class="mt-4 pt-4 border-top" aria-labelledby="recent-alerts-heading">
       <h2 class="h5" id="recent-alerts-heading">Recent SAME alerts</h2>
