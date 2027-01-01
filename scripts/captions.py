@@ -42,7 +42,7 @@ async def feed(process):
 
 
 MODEL = "whisper-large-v3-turbo"
-KEY = os.environ["STUDIO_WHISPER_KEY"]
+KEY = os.getenv("STUDIO_WHISPER_KEY", "")
 AUTH = {"Authorization": "Bearer " + KEY}
 CACHE = RECORDINGS / "transcripts"
 SLOT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-0[78]00")
