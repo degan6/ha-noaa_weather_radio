@@ -1,4 +1,6 @@
 FROM python:3.13-slim
-RUN test -f /usr/share/zoneinfo/America/Los_Angeles
-COPY scripts/record.py /record.py
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir httpx==0.28.1 websockets==16.0
+COPY scripts/record.py scripts/captions.py /
 CMD ["python", "/record.py"]

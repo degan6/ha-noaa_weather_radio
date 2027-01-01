@@ -1,10 +1,13 @@
 """Archive the live MP3 stream in five-minute Portland calendar slots."""
 import json
+import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+
+import captions
 
 ZONE = ZoneInfo("America/Los_Angeles")
 ROOT = Path("/recordings")
@@ -36,9 +39,12 @@ def record():
                     if not chunk:
                         return
                     clip.write(chunk)
+                    captions.tap(chunk)
 
 
 if __name__ == "__main__":
+    if os.getenv("STUDIO_WHISPER_KEY"):
+        captions.start()
     while True:
         publish(datetime.now(ZONE))
         try:
